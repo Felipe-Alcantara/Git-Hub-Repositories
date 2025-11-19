@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { X, Sparkles, Loader2, Send, MessageCircle, Bot, User } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
-import { explainProjectWithGemini, loadGeminiApiKey, askGeminiQuestion, flattenStructure, collectFilesPreview } from '../utils/gemini';
+import { explainProjectWithGemini, loadGeminiApiKey, askGeminiQuestion, flattenStructure, collectFilesPreview, GEMINI_PRESETS, loadGeminiPreset, saveGeminiPreset, debugCollectFilesPreviewInfo } from '../utils/gemini';
 import ProjectStructureTree from './ProjectStructureTree';
 import ModalShell from './ModalShell';
 import { parseGitHubUrl, fetchGitHubFileContent, getGitHubToken } from '../utils/github';
@@ -18,7 +18,10 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
   const [selectFilesModalOpen, setSelectFilesModalOpen] = useState(false);
   const [selectedFileIds, setSelectedFileIds] = useState([]);
   const [loadingSelectedFiles, setLoadingSelectedFiles] = useState(false);
+  const [presetKey, setPresetKey] = useState(() => loadGeminiPreset() || 'medio');
   const messagesEndRef = useRef(null);
+  const abortControllerRef = useRef(null);
+  const abortTimeoutRef = useRef(null);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -47,6 +50,13 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
     }
   }, [project?.id]);
 
+  const handlePresetChange = (e) => {
+    const val = e.target.value;
+    setPresetKey(val);
+    saveGeminiPreset(val);
+    console.log(`[AIExplanationPanel] User changed AI preset to: ${val} (${GEMINI_PRESETS[val]?.label || ''})`);
+  };
+
   const generateInitialExplanation = async () => {
     const apiKey = loadGeminiApiKey();
     if (!apiKey) {
@@ -55,9 +65,16 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
     }
 
     setLoading(true);
+    // Setup abort so user can cancel long explain call
+    abortControllerRef.current = new AbortController();
+    abortTimeoutRef.current = setTimeout(() => {
+      console.log('[AIExplanationPanel] auto-abort for explanation after 60s');
+      abortControllerRef.current?.abort();
+    }, 60000);
+    console.log(`[AIExplanationPanel] Generating initial explanation for ${project?.name} using preset=${presetKey}`);
     setError('');
     try {
-      const result = await explainProjectWithGemini(project, apiKey);
+      const result = await explainProjectWithGemini(project, apiKey, { presetKey, signal: abortControllerRef.current.signal });
       const newMessage = {
         id: Date.now(),
         type: 'ai',
@@ -69,6 +86,11 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
       setError(err.message || 'Erro ao gerar explicação');
     } finally {
       setLoading(false);
+      if (abortControllerRef.current) {
+        clearTimeout(abortTimeoutRef.current);
+        abortControllerRef.current = null;
+        abortTimeoutRef.current = null;
+      }
     }
   };
 
@@ -142,13 +164,30 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
       timestamp: new Date().toISOString()
     };
 
-    setMessages(prev => [...prev, userMessage]);
+    setMessages(prev => {
+      const updated = [...prev, userMessage];
+      console.log('[AIExplanationPanel] messages updated, length=', updated.length);
+      return updated;
+    });
     setCurrentQuestion('');
     setLoading(true);
+    console.log('[AIExplanationPanel] sendQuestion triggered', { question: userMessage.content, messagesLength: messages.length });
     setError('');
+    const info = debugCollectFilesPreviewInfo(project);
+    console.log('[AIExplanationPanel] collectFilesPreview returned', info);
 
     try {
-      const result = await askGeminiQuestion(project, currentQuestion.trim(), messages, apiKey, activeSection);
+      // Prepare cancellation for this call so the user can cancel or we can timeout
+      abortControllerRef.current = new AbortController();
+      // Auto-abort after 30s to avoid infinite loading
+      abortTimeoutRef.current = setTimeout(() => {
+        console.log('[AIExplanationPanel] auto-abort triggered after 30s');
+        abortControllerRef.current?.abort();
+      }, 30000);
+      // Use the immutable content captured before clearing the input
+      const conversationHistory = [...messages, userMessage];
+      console.log('[AIExplanationPanel] passing conversationHistory length=', conversationHistory.length);
+      const result = await askGeminiQuestion(project, userMessage.content, conversationHistory, apiKey, activeSection, { presetKey, signal: abortControllerRef.current.signal });
       const aiMessage = {
         id: Date.now() + 1,
         type: 'ai',
@@ -160,6 +199,11 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
       setError(err.message || 'Erro ao enviar pergunta');
     } finally {
       setLoading(false);
+      if (abortControllerRef.current) {
+        clearTimeout(abortTimeoutRef.current);
+        abortControllerRef.current = null;
+        abortTimeoutRef.current = null;
+      }
     }
   };
 
@@ -184,9 +228,23 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
           <MessageCircle className="w-5 h-5 text-purple-400" />
           <h3 className="text-sm font-semibold text-white">Chat com IA</h3>
         </div>
+        <div className="flex items-center gap-3">
+          <label className="text-xs text-gray-400">Preset:</label>
+          <select
+            value={presetKey}
+            onChange={handlePresetChange}
+            className="bg-dark-bg text-sm text-white px-3 py-1 rounded border border-dark-border"
+          >
+            {Object.entries(GEMINI_PRESETS).map(([k, v]) => (
+              <option key={k} value={k}>{v.label}</option>
+            ))}
+          </select>
+        </div>
         <div className="flex items-center gap-2">
           {messages.length === 0 && (
-            <button
+            <>
+              {!loading ? (
+                <button
               onClick={generateInitialExplanation}
               disabled={loading}
               className="flex items-center gap-2 px-3 py-1 bg-purple-600/20 text-purple-300 text-xs rounded hover:bg-purple-600/30 disabled:opacity-60"
@@ -194,6 +252,19 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
               Explicação
             </button>
+              ) : (
+                <button
+                  onClick={() => {
+                    if (abortControllerRef.current) abortControllerRef.current.abort();
+                    setLoading(false);
+                    setError('⏸️ Operação cancelada');
+                  }}
+                  className="flex items-center gap-2 px-3 py-1 bg-red-600/20 text-red-300 text-xs rounded hover:bg-red-600/30"
+                >
+                  Cancelar
+                </button>
+              )}
+            </>
           )}
           {messages.length > 0 && (
             <button
@@ -354,6 +425,18 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
           />
           <div className="flex flex-col gap-2">
             <div className="flex flex-col gap-2">
+              {loading ? (
+                <button
+                  onClick={() => {
+                    if (abortControllerRef.current) abortControllerRef.current.abort();
+                    setLoading(false);
+                    setError('⏸️ Operação cancelada');
+                  }}
+                  className="px-3 py-1 bg-red-600/20 text-red-300 text-xs rounded hover:bg-red-600/30"
+                >
+                  Cancelar
+                </button>
+              ) : (
               <button
                 onClick={() => setSelectFilesModalOpen(true)}
                 disabled={loading}
@@ -362,6 +445,7 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
               >
                 Selecionar arquivos
               </button>
+              )}
               <button
                 onClick={loadFilesForAI}
                 disabled={loading}
