@@ -1,13 +1,24 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import ModalShell from './ModalShell';
 import { X, Sparkles, Loader2, AlertCircle, ExternalLink } from 'lucide-react';
-import { explainProjectWithGemini, loadGeminiApiKey } from '../utils/gemini';
+import { explainProjectWithGemini, loadGeminiApiKey, GEMINI_PRESETS, loadGeminiPreset, saveGeminiPreset } from '../utils/gemini';
 import ReactMarkdown from 'react-markdown';
 
 export default function AIExplanationModal({ isOpen, onClose, project }) {
   const [explanation, setExplanation] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const abortControllerRef = useRef(null);
+  const abortTimeoutRef = useRef(null);
+
+  const [presetKey, setPresetKey] = useState(() => loadGeminiPreset() || 'medio');
+
+  const handlePresetChange = (event) => {
+    const val = event.target.value;
+    setPresetKey(val);
+    saveGeminiPreset(val);
+    console.log(`[AIExplanationModal] User changed AI preset to: ${val} (${GEMINI_PRESETS[val]?.label || ''})`);
+  };
 
   const handleExplain = async () => {
     const apiKey = loadGeminiApiKey();
@@ -18,16 +29,28 @@ export default function AIExplanationModal({ isOpen, onClose, project }) {
     }
 
     setLoading(true);
+    abortControllerRef.current = new AbortController();
+    // Auto-abort after 60 seconds to prevent infinite loading
+    abortTimeoutRef.current = setTimeout(() => {
+      console.log('[AIExplanationModal] auto-abort for explanation after 60s');
+      abortControllerRef.current?.abort();
+    }, 60000);
+    console.log(`[AIExplanationModal] Generating explanation for ${project?.name} using preset=${presetKey}`);
     setError('');
     setExplanation('');
 
     try {
-      const result = await explainProjectWithGemini(project, apiKey);
+      const result = await explainProjectWithGemini(project, apiKey, { presetKey, signal: abortControllerRef.current.signal });
       setExplanation(result);
     } catch (err) {
       setError(err.message || 'Erro ao gerar explicação');
     } finally {
       setLoading(false);
+      if (abortControllerRef.current) {
+        clearTimeout(abortTimeoutRef.current);
+        abortControllerRef.current = null;
+        abortTimeoutRef.current = null;
+      }
     }
   };
 
@@ -37,12 +60,16 @@ export default function AIExplanationModal({ isOpen, onClose, project }) {
     onClose();
   };
 
-  // Auto-explicar ao abrir o modal
-  useState(() => {
-    if (isOpen && !explanation && !loading && !error) {
-      handleExplain();
-    }
-  }, [isOpen]);
+  // Auto-explicar ao abrir o modal — usa cache se disponível
+  useEffect(() => {
+    if (!isOpen) return;
+
+  import { explainProjectWithGemini, loadGeminiApiKey, GEMINI_PRESETS, loadGeminiPreset, saveGeminiPreset, debugCollectFilesPreviewInfo } from '../utils/gemini';
+    if (explanation || loading || error) return;
+
+    handleExplain();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, project?.id]);
 
   return (
     <ModalShell isOpen={isOpen} onClose={handleClose}>
@@ -77,6 +104,8 @@ export default function AIExplanationModal({ isOpen, onClose, project }) {
               </div>
             </div>
           )}
+    const info = debugCollectFilesPreviewInfo(project);
+    console.log('[AIExplanationModal] collectFilesPreview returned', info);
 
           {error && (
             <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-4">
@@ -143,7 +172,31 @@ export default function AIExplanationModal({ isOpen, onClose, project }) {
           <div className="text-xs text-gray-500">
             Powered by Google Gemini AI
           </div>
+          <div className="flex items-center gap-3">
+            <label className="text-xs text-gray-400">Preset:</label>
+            <select
+              value={presetKey}
+              onChange={handlePresetChange}
+              className="bg-dark-bg text-sm text-white px-3 py-1 rounded border border-dark-border"
+            >
+              {Object.entries(GEMINI_PRESETS).map(([k, v]) => (
+                <option key={k} value={k}>{v.label}</option>
+              ))}
+            </select>
+          </div>
           <div className="flex gap-3">
+            {loading && (
+              <button
+                onClick={() => {
+                  if (abortControllerRef.current) abortControllerRef.current.abort();
+                  setLoading(false);
+                  setError('⏸️ Operação cancelada');
+                }}
+                className="px-4 py-2 bg-red-600/20 text-red-300 rounded-lg hover:bg-red-600/30"
+              >
+                Cancelar
+              </button>
+            )}
             <button
               onClick={handleClose}
               className="px-4 py-2 bg-dark-hover hover:bg-dark-border text-white rounded-lg transition-colors"
