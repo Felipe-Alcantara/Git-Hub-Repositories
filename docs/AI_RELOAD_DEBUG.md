@@ -31,6 +31,7 @@ Se você enviou uma mensagem e recarregou a página e agora não consegue mais e
 7. Caso ainda não funcione:
    - Tente limpar o cache das mensagens: abra o console e execute: `localStorage.removeItem('aiChat_<PROJECT_ID>')`, substituindo `<PROJECT_ID>` pelo id do projeto. Em seguida recarregue.
     - Para abortar uma requisição em andamento, clique no botão "Cancelar" enquanto o spinner estiver ativo.
+    - Para obter a resposta completa (evitar truncamento), ative a opção "Resposta completa" no painel (ou no modal) — ela ajusta o limite de tokens para um valor muito alto.
    - Vá para Configurações → Resetar chaves e tente setar novamente a API Key.
    - Se possível, verifique se há bloqueadores (adblock, extensões) que alteram requests.
 

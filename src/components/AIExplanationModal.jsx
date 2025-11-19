@@ -12,12 +12,22 @@ export default function AIExplanationModal({ isOpen, onClose, project }) {
   const abortTimeoutRef = useRef(null);
 
   const [presetKey, setPresetKey] = useState(() => loadGeminiPreset() || 'medio');
+  const [unlimitedResponse, setUnlimitedResponse] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('ai_unlimited_response')) || false; } catch(e) { return false; }
+  });
 
   const handlePresetChange = (event) => {
     const val = event.target.value;
     setPresetKey(val);
     saveGeminiPreset(val);
     console.log(`[AIExplanationModal] User changed AI preset to: ${val} (${GEMINI_PRESETS[val]?.label || ''})`);
+  };
+
+  const handleUnlimitedToggle = (e) => {
+    const next = !!e.target.checked;
+    setUnlimitedResponse(next);
+    localStorage.setItem('ai_unlimited_response', JSON.stringify(next));
+    console.log(`[AIExplanationModal] unlimitedResponse set: ${next}`);
   };
 
   const handleExplain = async () => {
@@ -40,7 +50,9 @@ export default function AIExplanationModal({ isOpen, onClose, project }) {
     setExplanation('');
 
     try {
-      const result = await explainProjectWithGemini(project, apiKey, { presetKey, signal: abortControllerRef.current.signal });
+      const opts = { presetKey, signal: abortControllerRef.current.signal };
+      if (unlimitedResponse) opts.maxOutputTokens = 8192; // Very large to avoid truncation
+      const result = await explainProjectWithGemini(project, apiKey, opts);
       setExplanation(result);
     } catch (err) {
       setError(err.message || 'Erro ao gerar explicação');
@@ -172,7 +184,7 @@ export default function AIExplanationModal({ isOpen, onClose, project }) {
           <div className="text-xs text-gray-500">
             Powered by Google Gemini AI
           </div>
-          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3">
             <label className="text-xs text-gray-400">Preset:</label>
             <select
               value={presetKey}
@@ -183,6 +195,10 @@ export default function AIExplanationModal({ isOpen, onClose, project }) {
                 <option key={k} value={k}>{v.label}</option>
               ))}
             </select>
+          </div>
+          <div className="flex items-center gap-3">
+            <label className="text-xs text-gray-400">Resposta completa:</label>
+            <input type="checkbox" checked={unlimitedResponse} onChange={handleUnlimitedToggle} />
           </div>
           <div className="flex gap-3">
             {loading && (

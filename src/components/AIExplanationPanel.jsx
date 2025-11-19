@@ -19,6 +19,11 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
   const [selectedFileIds, setSelectedFileIds] = useState([]);
   const [loadingSelectedFiles, setLoadingSelectedFiles] = useState(false);
   const [presetKey, setPresetKey] = useState(() => loadGeminiPreset() || 'medio');
+  const [unlimitedResponse, setUnlimitedResponse] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('ai_unlimited_response')) || false;
+    } catch (e) { return false; }
+  });
   const messagesEndRef = useRef(null);
   const abortControllerRef = useRef(null);
   const abortTimeoutRef = useRef(null);
@@ -55,6 +60,13 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
     setPresetKey(val);
     saveGeminiPreset(val);
     console.log(`[AIExplanationPanel] User changed AI preset to: ${val} (${GEMINI_PRESETS[val]?.label || ''})`);
+  };
+
+  const handleUnlimitedToggle = (e) => {
+    const next = !!e.target.checked;
+    setUnlimitedResponse(next);
+    localStorage.setItem('ai_unlimited_response', JSON.stringify(next));
+    console.log(`[AIExplanationPanel] unlimitedResponse set: ${next}`);
   };
 
   const generateInitialExplanation = async () => {
@@ -187,7 +199,9 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
       // Use the immutable content captured before clearing the input
       const conversationHistory = [...messages, userMessage];
       console.log('[AIExplanationPanel] passing conversationHistory length=', conversationHistory.length);
-      const result = await askGeminiQuestion(project, userMessage.content, conversationHistory, apiKey, activeSection, { presetKey, signal: abortControllerRef.current.signal });
+      const opts = { presetKey, signal: abortControllerRef.current.signal };
+      if (unlimitedResponse) opts.maxOutputTokens = 8192; // large limit to avoid truncation
+      const result = await askGeminiQuestion(project, userMessage.content, conversationHistory, apiKey, activeSection, opts);
       const aiMessage = {
         id: Date.now() + 1,
         type: 'ai',
@@ -228,7 +242,7 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
           <MessageCircle className="w-5 h-5 text-purple-400" />
           <h3 className="text-sm font-semibold text-white">Chat com IA</h3>
         </div>
-        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3">
           <label className="text-xs text-gray-400">Preset:</label>
           <select
             value={presetKey}
@@ -298,6 +312,10 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
               {activeSection === 'structure' && 'Estrutura do Projeto'}
               {activeSection === 'sketches' && 'Desenhos/Sketches'}
             </span></span>
+          </div>
+          <div className="flex items-center gap-3">
+            <label className="text-xs text-gray-400">Resposta completa:</label>
+            <input type="checkbox" checked={unlimitedResponse} onChange={handleUnlimitedToggle} />
           </div>
         </div>
       )}
