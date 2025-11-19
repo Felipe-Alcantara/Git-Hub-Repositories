@@ -146,6 +146,63 @@ export const getProjectById = (id) => {
   return projects.find(p => p.id === id);
 };
 
+// ------------------------ TTL cache helpers ------------------------
+// Simple localStorage TTL helpers for transient cached items
+export const setWithTTL = (key, value, ttlMs = 24 * 60 * 60 * 1000) => {
+  try {
+    const now = Date.now();
+    const payload = {
+      value,
+      expiresAt: now + ttlMs,
+    };
+    localStorage.setItem(key, JSON.stringify(payload));
+    console.log(`[storage] setWithTTL: key=${key} ttlMs=${ttlMs} size=${JSON.stringify(value).length}`);
+    return true;
+  } catch (e) {
+    console.error('[storage] setWithTTL error', e);
+    return false;
+  }
+};
+
+export const getWithTTL = (key) => {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed.expiresAt && Date.now() > parsed.expiresAt) {
+      localStorage.removeItem(key);
+      console.log(`[storage] getWithTTL: key=${key} expired`);
+      return null;
+    }
+    console.log(`[storage] getWithTTL: key=${key} hit size=${JSON.stringify(parsed.value).length}`);
+    return parsed.value;
+  } catch (e) {
+    console.error('[storage] getWithTTL error', e);
+    return null;
+  }
+};
+
+export const deleteWithTTL = (key) => {
+  try {
+    localStorage.removeItem(key);
+    console.log(`[storage] deleteWithTTL: key=${key}`);
+    return true;
+  } catch (e) {
+    console.error('[storage] deleteWithTTL error', e);
+    return false;
+  }
+};
+
+// ------------------------ AI explanation cache ------------------------
+// Cache key format: ai:explain:{projectId}:{model}:{hash}
+export function getCachedExplanation(cacheKey) {
+  return getWithTTL(cacheKey);
+}
+
+export function setCachedExplanation(cacheKey, value, ttlMs = 24 * 60 * 60 * 1000) {
+  return setWithTTL(cacheKey, value, ttlMs);
+}
+
 // Exportar projetos para JSON
 export const exportProjects = (projectIds = null) => {
   const projects = getProjects();

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import ModalShell from './ModalShell';
 import { X, Github, Loader2 } from 'lucide-react';
 import { fetchUserRepositories, fetchGitHubLanguages, fetchGitHubReadme } from '../utils/github';
@@ -12,6 +12,9 @@ export default function ImportProfileModal({ isOpen, onClose, onImport, onOpenTo
   const [rateLimit, setRateLimit] = useState(null);
   const [repositories, setRepositories] = useState([]);
   const [selectedRepos, setSelectedRepos] = useState([]);
+  const [importProgress, setImportProgress] = useState(0);
+  const importAbortRef = useRef(false);
+  const [importTotal, setImportTotal] = useState(0);
 
   // Extrai o nome de usuário de uma URL do GitHub ou retorna o nome diretamente
   const extractUsername = (input) => {
@@ -96,95 +99,133 @@ export default function ImportProfileModal({ isOpen, onClose, onImport, onOpenTo
       
       const reposToImport = selectedRepos.map(idx => repositories[idx]);
       
-      let importedCount = 0;
-      let skippedCount = 0;
-      const skippedRepos = [];
+      // counters are computed from poolResults
       
-      // Importa cada repositório selecionado
-      for (const repo of reposToImport) {
+      // Importa cada repositório selecionado com limite de concorrência
+      importAbortRef.current = false;
+      setImportTotal(reposToImport.length);
+      setImportProgress(0);
+
+      const poolLimit = 3; // Concurrency limit
+
+      const results = [];
+
+      const promisePool = async (items, worker, concurrency) => {
+        let idx = 0;
+        const workers = new Array(concurrency).fill(null).map(async () => {
+          while (true) {
+            const i = idx++;
+            if (i >= items.length || importAbortRef.current) break;
+            try {
+              console.log(`[Import] Starting item ${i}/${items.length}: ${items[i]?.name || items[i]}`);
+              const res = await worker(items[i], i);
+              console.log(`[Import] Finished item ${i}: ${items[i]?.name || items[i]}`);
+              results[i] = { ok: true, value: res };
+            } catch (err) {
+              results[i] = { ok: false, error: err };
+              // Propagate rate-limit cause to abort all
+              if (err?.message && err.message.includes('Limite de requisições')) {
+                importAbortRef.current = true;
+                console.warn('[Import] Rate limit detected; aborting pool.');
+              }
+            }
+            setImportProgress(prev => prev + 1);
+          }
+        });
+
+        await Promise.all(workers);
+        console.log('[Import] Promise pool completed. results count=', results.filter(Boolean).length);
+        return results;
+      };
+
+      const worker = async (repo, index) => {
         // Verifica se já existe
         if (existingUrls.has(repo.repoUrl)) {
-          skippedCount++;
-          skippedRepos.push(repo.name);
-          console.log(`⚠️ Repositório já existe, pulando: ${repo.name}`);
-          continue;
+          return { skipped: true, name: repo.name };
         }
-        
+
         const extractedUsername = repo.owner || extractUsername(username);
-        
-        // Busca linguagens do repositório
+
+        // Busca linguagens do repositório e README em paralelo
         let languagesData = {};
-        try {
-          languagesData = await fetchGitHubLanguages(extractedUsername, repo.name);
-        } catch (err) {
-          if (err.message && err.message.includes('Limite de requisições')) {
-            setError(err.message);
-            setLoading(false);
-            return;
-          }
-          // caso contrário, segue com objecto vazia
-          languagesData = {};
-        }
-        const languageNames = Object.keys(languagesData).sort((a, b) => languagesData[b] - languagesData[a]);
-        
-        // Se fetchGitHubLanguages lançar um erro de 403, propaga para exibir mensagem
-        // (fetchGitHubLanguages agora joga erro quando 403)
-        
-        // Busca o README do repositório
         let readme = '';
+
         try {
-          readme = await fetchGitHubReadme(extractedUsername, repo.name);
+          const [langRes, readmeRes] = await Promise.all([
+            fetchGitHubLanguages(extractedUsername, repo.name),
+            fetchGitHubReadme(extractedUsername, repo.name),
+          ]);
+          languagesData = langRes || {};
+          readme = readmeRes || '';
+          console.log(`[Import] fetched ${Object.keys(languagesData).length} languages and README length=${(readme||'').length} for ${repo.name}`);
         } catch (err) {
-          // Se houve erro 403 de rate limit, mostre mensagem para o usuário e aborta
-          if (err.message && err.message.includes('Limite de requisições')) {
-            setError(err.message);
-            setRateLimit(err.rateLimitInfo || null);
-            setLoading(false);
-            return;
-          }
-          // Caso contrário, apenas continue com README vazio
-          readme = '';
+          // Rethrow to be handled by pool (and possibly abort)
+          throw err;
         }
-        
+
+        const languageNames = Object.keys(languagesData).sort((a, b) => languagesData[b] - languagesData[a]);
+
         // Detecta GitHub Pages
         const pagesUrl = repo.homepage || `https://${extractedUsername}.github.io/${repo.name}/`;
-        
+
         const projectData = {
           name: repo.name,
           description: repo.description,
           languages: languageNames,
-          languagesData: languagesData, // Dados completos com bytes
+          languagesData: languagesData,
           repoUrl: repo.repoUrl,
           webUrl: pagesUrl,
           downloadUrl: `${repo.repoUrl}/archive/refs/heads/${repo.defaultBranch}.zip`,
           repoCreatedAt: repo.createdAt,
-          owner: extractedUsername, // Nome do autor/dono do repositório
-          complexity: 'medium', // Pode ajustar baseado no tamanho
+          owner: extractedUsername,
+          complexity: 'medium',
           isCompleted: false,
           group: 'backlog',
-          // README vai dentro de details
           details: {
             readme: readme || '',
           },
         };
 
-        console.log(`[ImportProfile] Importando ${repo.name} - README: ${readme?.length || 0} caracteres`);
-
         await onImport(projectData);
-        importedCount++;
-        
-        // Adiciona à lista de URLs existentes para evitar duplicatas na mesma importação
         existingUrls.add(repo.repoUrl);
+        return { skipped: false, name: repo.name };
+      };
+
+      const poolResults = await promisePool(reposToImport, worker, poolLimit);
+
+      // Count successes/fails
+      let importedCountLocal = 0;
+      let skippedCountLocal = 0;
+      const skippedReposLocal = [];
+
+      for (const r of poolResults) {
+        if (!r) continue;
+        if (!r.ok) {
+          // If the error is a rate limit, show it
+          if (r.error?.message && r.error.message.includes('Limite de requisições')) {
+            setError(r.error.message);
+            setRateLimit(r.error.rateLimitInfo || null);
+            break; // abort final processing
+          }
+          continue; // skip this one
+        }
+        const value = r.value;
+        if (value.skipped) {
+          skippedCountLocal++;
+          skippedReposLocal.push(value.name);
+        } else {
+          importedCountLocal++;
+        }
       }
 
       // Mostra mensagem de sucesso com estatísticas
-      if (importedCount > 0) {
-        const message = skippedCount > 0 
-          ? `✅ ${importedCount} repositório(s) importado(s). ${skippedCount} já existente(s) foram ignorados: ${skippedRepos.join(', ')}`
-          : `✅ ${importedCount} repositório(s) importado(s) com sucesso!`;
+      if (importedCountLocal > 0) {
+        const message = skippedCountLocal > 0 
+          ? `✅ ${importedCountLocal} repositório(s) importado(s). ${skippedCountLocal} já existente(s) foram ignorados: ${skippedReposLocal.join(', ')}`
+          : `✅ ${importedCountLocal} repositório(s) importado(s) com sucesso!`;
         
         // Poderia mostrar um toast aqui, mas vamos usar o error temporariamente para feedback
-        if (skippedCount > 0) {
+        if (skippedCountLocal > 0) {
           setError(message);
           setTimeout(() => {
             handleClose();
@@ -199,6 +240,8 @@ export default function ImportProfileModal({ isOpen, onClose, onImport, onOpenTo
       setError('Erro ao importar repositórios: ' + err.message);
     } finally {
       setLoading(false);
+      setImportProgress(0);
+      setImportTotal(0);
     }
   };
 
@@ -227,6 +270,9 @@ export default function ImportProfileModal({ isOpen, onClose, onImport, onOpenTo
     setRepositories([]);
     setSelectedRepos([]);
     setError('');
+    importAbortRef.current = true;
+    setImportProgress(0);
+    setImportTotal(0);
     onClose();
   };
 
@@ -252,6 +298,9 @@ export default function ImportProfileModal({ isOpen, onClose, onImport, onOpenTo
 
             {rateLimit && (
               <div className="text-xs text-gray-400 mt-2">Requisições restantes: {rateLimit.remaining ?? 'desconhecido'}</div>
+            )}
+            {importTotal > 0 && (
+              <div className="text-xs text-gray-400 mt-2">Progresso da importação: {importProgress}/{importTotal}</div>
             )}
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-6">
