@@ -487,6 +487,8 @@ Se você escolher usar a sincronização:
 - ✅ Não compartilhe seu token com ninguém
 - ✅ Revogue tokens não utilizados
 
+> 🔒 Para políticas e instruções relativas a tokens e backups, veja `SECURITY.md`.
+
 ## 📚 Documentação Completa
 
 Para documentação detalhada, tutoriais e recursos adicionais, veja a pasta **[`_docs/`](_docs/)**:
@@ -502,6 +504,8 @@ Para documentação detalhada, tutoriais e recursos adicionais, veja a pasta **[
 ## 🤝 Contribuindo
 
 Contribuições são muito bem-vindas! Este projeto está em desenvolvimento ativo e toda ajuda é apreciada.
+
+> Consulte `CONTRIBUTING.md` para regras, templates e checklist de PR.
 
 ### Como Contribuir
 
@@ -578,3 +582,77 @@ Feito para organizar projetos de forma visual e prática!
 ⭐ **Star este projeto** se ele foi útil para você!
 
 </div>
+
+---
+
+## 🧭 Para desenvolvedores — Documentação técnica avançada
+
+Esta seção contém um índice rápido para desenvolvedores que precisam entender internals, arquitetura e integrações.
+
+- ✅ Veja também: a documentação completa em `_docs/` para guias e tutoriais.
+- 📁 Arquitetura: `ARCHITECTURE.md` — Visão técnica e fluxo de dados
+- 🛣️ Roadmap: `ROADMAP.md` — Prioridades e futuros recursos
+- 🔒 Segurança: veja `SECURITY.md` para detalhes sobre tokens e políticas.
+
+### Arquitetura & Fluxos Internos (resumo)
+
+- SPA React com Vite: Ponto de entrada em `src/main.jsx` e componente raiz `src/App.jsx`.
+- Gerenciamento de estado local para projetos: `src/hooks/useProjects.js` — responsável por carregar, adicionar, editar, remover e reordenar projetos usando `localStorage`.
+- Integrações Ouro: `src/utils/github.js` (API GitHub — fetchCompleteGitHubInfo, retryableFetch, parseGitHubUrl) e `src/utils/gist.js` (sincronização via Gist — syncToGist, loadFromGist).
+- Componentes principais: `src/pages/Home.jsx` (Dashboard), `src/pages/ProjectPage.jsx` (detalhes), `src/components/ProjectCard.jsx`, `src/components/DrawingCanvas.jsx`.
+
+### API GitHub: detalhes técnicos (avançado)
+
+- Token: o token GitHub é opcional e armazenado no `localStorage` (ver `getGitHubToken` em `src/utils/github.js`). Recomendamos usar um token quando sincronizando repositórios em massa para evitar rate-limits.
+- Rate-limits: o projeto lê cabeçalhos `x-ratelimit-remaining` e `x-ratelimit-reset` e usa `retryableFetch` para backoff exponencial em erros 5xx. Se você atingir 403 por limite, mostre mensagem clara ao usuário com instruções para adicionar token.
+- Endpoints relevantes:
+   - `/repos/:owner/:repo` — meta dados do repositório
+   - `/repos/:owner/:repo/languages` — bytes por linguagem (usado para gráficos)
+   - `/repos/:owner/:repo/readme` — conteudo do README (raw)
+   - `/users/:username/repos` — importação em lote (paginada — limite de 500 itens por batch no código)
+
+### Gist & Backup — pontos importantes
+
+- Gist é usado para persistência opcional na nuvem (`src/utils/gist.js`). Funções principais: `syncToGist(projects, token, gistId)` e `loadFromGist(gistId, token)`.
+- Limite de tamanho: se o JSON exceder ~10 MB a rotina lança erro (limitação do Gist). O projeto calcula o tamanho do arquivo antes de fazer upload.
+- Segurança: Gists são criados como secretos (private) — mas trate tokens com cuidado. Veja `SECURITY.md`.
+
+### Exemplos de uso avançado (snippets)
+
+1) Buscar README com `fetchCompleteGitHubInfo` (interno):
+
+```js
+import { fetchCompleteGitHubInfo } from './src/utils/github';
+
+// Exemplo: importar um repo e logar linguagens
+const info = await fetchCompleteGitHubInfo('https://github.com/user/repo');
+console.log(info.languages, info.readme.length);
+```
+
+2) Fazer backup via Gist:
+
+```js
+import { syncToGist } from './src/utils/gist';
+
+await syncToGist(projectsArray, MY_TOKEN, existingGistId);
+```
+
+### Estrutura de dados & Schema (breve)
+
+- O arquivo JSON exportado segue a chave `projects` com objetos contendo `id`, `name`, `languagesData`, `repoUrl`, `details.readme`, `details.structure` (lista de arquivos) e `sketches` (base64 para canvas). Exemplo em `_docs/example-projects.json`.
+
+### Deploy avançado e CI
+
+- O `README.md` principal contém as instruções de build, mas em ambientes CI (GitHub Actions) recomenda-se testar `npm run build` e validar que não há warnings críticos. O workflow do repositório já contém um job de Deploy para GitHub Pages; você pode ampliar com lint, testes e auditoria de dependências.
+
+### Contribuindo (resumo)
+
+- Veja `CONTRIBUTING.md` para regras e processo detalhado. Inclui convenções de commits, ambiente local e Pull Request checklist.
+
+### Roadmap & Changelog
+
+- Para roadmap, veja `ROADMAP.md`. Para histórico de alterações, use `CHANGELOG.md` quando for aplicável (faça PRs pequenos e documente mudanças).
+
+---
+
+Se quiser que eu implemente também `CONTRIBUTING.md`, `ARCHITECTURE.md`, `SECURITY.md`, e `ROADMAP.md` com conteúdo técnico e templates, diga que eu já crio esses arquivos agora mesmo.
