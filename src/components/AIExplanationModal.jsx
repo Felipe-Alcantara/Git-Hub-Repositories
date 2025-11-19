@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import ModalShell from './ModalShell';
 import { X, Sparkles, Loader2, AlertCircle, ExternalLink } from 'lucide-react';
-import { explainProjectWithGemini, loadGeminiApiKey, GEMINI_PRESETS, loadGeminiPreset, saveGeminiPreset } from '../utils/gemini';
+import { explainProjectWithGemini, loadGeminiApiKey, GEMINI_PRESETS, loadGeminiPreset, saveGeminiPreset, debugCollectFilesPreviewInfo } from '../utils/gemini';
 import ReactMarkdown from 'react-markdown';
 
 export default function AIExplanationModal({ isOpen, onClose, project }) {
@@ -88,8 +88,6 @@ export default function AIExplanationModal({ isOpen, onClose, project }) {
   // Auto-explicar ao abrir o modal — usa cache se disponível
   useEffect(() => {
     if (!isOpen) return;
-
-  import { explainProjectWithGemini, loadGeminiApiKey, GEMINI_PRESETS, loadGeminiPreset, saveGeminiPreset, debugCollectFilesPreviewInfo } from '../utils/gemini';
     if (explanation || loading || error) return;
 
     handleExplain();
@@ -216,6 +214,16 @@ export default function AIExplanationModal({ isOpen, onClose, project }) {
                 <option key={k} value={k}>{v.label}</option>
               ))}
             </select>
+            <a
+              className="ml-2 text-xs text-gray-400 hover:text-purple-300 inline-flex items-center gap-1"
+              href="https://aistudio.google.com/app/projects"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Abrir página de credenciais (ver uso da API)"
+            >
+              Ver uso
+              <ExternalLink className="w-3 h-3 text-gray-400" />
+            </a>
             {/* A opção "Completo" no select de Tamanho da resposta já é ilimitada */}
           </div>
           {/* moved response size and toggle to the same group as preset */}

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { X, Sparkles, Loader2, Send, MessageCircle, Bot, User } from 'lucide-react';
+import { X, Sparkles, Loader2, Send, MessageCircle, Bot, User, ExternalLink } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { explainProjectWithGemini, loadGeminiApiKey, askGeminiQuestion, flattenStructure, collectFilesPreview, GEMINI_PRESETS, loadGeminiPreset, saveGeminiPreset, debugCollectFilesPreviewInfo } from '../utils/gemini';
 import ProjectStructureTree from './ProjectStructureTree';
@@ -271,6 +271,16 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
                 <option key={k} value={k}>{v.label}</option>
               ))}
             </select>
+            <a
+              className="ml-2 text-xs text-gray-400 hover:text-purple-300 inline-flex items-center gap-1"
+              href="https://aistudio.google.com/app/projects"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Abrir página de credenciais (ver uso da API)"
+            >
+              Ver uso
+              <ExternalLink className="w-3 h-3 text-gray-400" />
+            </a>
             {/* 'Completo' no select de "Tamanho da resposta" já fornece resposta ilimitada (8192 tokens). */}
           </div>
         <div className="flex items-center gap-2">

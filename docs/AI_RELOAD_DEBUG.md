@@ -33,7 +33,8 @@ Se você enviou uma mensagem e recarregou a página e agora não consegue mais e
     - Para abortar uma requisição em andamento, clique no botão "Cancelar" enquanto o spinner estiver ativo.
    - Para obter a resposta completa (evitar truncamento), escolha o preset de `Tamanho da resposta` como **Completo** no painel (ou no modal) — este preset ajusta o limite de tokens para o valor máximo (8192 tokens).
     - Adicionamos um preset de tamanho de resposta (ao lado do preset principal) com valores: Curto / Normal / Longo / Completo — que ajustam `maxOutputTokens` da chamada para a IA.
-      - O preset "Completo" já pede o máximo possível (8192 tokens). Não há mais um checkbox separado para forçar esse comportamento — usamos apenas o preset para manter a interface mais simples.
+       - O preset "Completo" já pede o máximo possível (8192 tokens). Não há mais um checkbox separado para forçar esse comportamento — usamos apenas o preset para manter a interface mais simples.
+   - Adicionamos um botão "Ver uso" ao lado do seletor "Tamanho da resposta" que abre a página de projetos do Google AI Studio (onde você pode inspecionar suas chaves, projetos e ver uso/limites). O botão abre: https://aistudio.google.com/app/projects
    - Vá para Configurações → Resetar chaves e tente setar novamente a API Key.
    - Se possível, verifique se há bloqueadores (adblock, extensões) que alteram requests.
 
