@@ -19,11 +19,8 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
   const [selectedFileIds, setSelectedFileIds] = useState([]);
   const [loadingSelectedFiles, setLoadingSelectedFiles] = useState(false);
   const [presetKey, setPresetKey] = useState(() => loadGeminiPreset() || 'medio');
-  const [unlimitedResponse, setUnlimitedResponse] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem('ai_unlimited_response')) || false;
-    } catch (e) { return false; }
-  });
+  // 'Completo' preset now implies using the maximum allowed tokens (8192).
+  // Removed explicit "unlimitedResponse" toggle (checkbox) to avoid redundancy.
   const [responsePresetKey, setResponsePresetKey] = useState(() => {
     try { return localStorage.getItem('ai_response_preset') || 'normal'; } catch(e) { return 'normal'; }
   });
@@ -65,12 +62,7 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
     console.log(`[AIExplanationPanel] User changed AI preset to: ${val} (${GEMINI_PRESETS[val]?.label || ''})`);
   };
 
-  const handleUnlimitedToggle = (e) => {
-    const next = !!e.target.checked;
-    setUnlimitedResponse(next);
-    localStorage.setItem('ai_unlimited_response', JSON.stringify(next));
-    console.log(`[AIExplanationPanel] unlimitedResponse set: ${next}`);
-  };
+  // no-op: unlimitedResponse removed; 'Completo' preset controls unlimited behavior
 
   const RESPONSE_PRESETS = {
     curto: { label: 'Curto', maxOutputTokens: 512 },
@@ -220,8 +212,7 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
       // choose output tokens first from response preset
       const rp = RESPONSE_PRESETS[responsePresetKey] || RESPONSE_PRESETS.normal;
       opts.maxOutputTokens = rp.maxOutputTokens;
-      // if user wants absolute unlimited response, override
-      if (unlimitedResponse) opts.maxOutputTokens = Math.max(opts.maxOutputTokens, 8192);
+      // 'Completo' preset already sets maxOutputTokens to 8192, so no override needed
       const result = await askGeminiQuestion(project, userMessage.content, conversationHistory, apiKey, activeSection, opts);
       const aiMessage = {
         id: Date.now() + 1,
@@ -280,8 +271,7 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
                 <option key={k} value={k}>{v.label}</option>
               ))}
             </select>
-            <label className="text-xs text-gray-400">Completa</label>
-            <input type="checkbox" checked={unlimitedResponse} onChange={handleUnlimitedToggle} />
+            {/* 'Completo' no select de "Tamanho da resposta" já fornece resposta ilimitada (8192 tokens). */}
           </div>
         <div className="flex items-center gap-2">
           {messages.length === 0 && (

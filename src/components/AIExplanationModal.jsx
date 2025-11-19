@@ -12,9 +12,8 @@ export default function AIExplanationModal({ isOpen, onClose, project }) {
   const abortTimeoutRef = useRef(null);
 
   const [presetKey, setPresetKey] = useState(() => loadGeminiPreset() || 'medio');
-  const [unlimitedResponse, setUnlimitedResponse] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('ai_unlimited_response')) || false; } catch(e) { return false; }
-  });
+  // A opção "Completo" no preset de tamanho agora representa o máximo de tokens (8192).
+  // Removemos o checkbox "Completa" que forçava esse comportamento para reduzir confusão.
   const [responsePresetKey, setResponsePresetKey] = useState(() => {
     try { return localStorage.getItem('ai_response_preset') || 'normal'; } catch(e) { return 'normal'; }
   });
@@ -26,12 +25,7 @@ export default function AIExplanationModal({ isOpen, onClose, project }) {
     console.log(`[AIExplanationModal] User changed AI preset to: ${val} (${GEMINI_PRESETS[val]?.label || ''})`);
   };
 
-  const handleUnlimitedToggle = (e) => {
-    const next = !!e.target.checked;
-    setUnlimitedResponse(next);
-    localStorage.setItem('ai_unlimited_response', JSON.stringify(next));
-    console.log(`[AIExplanationModal] unlimitedResponse set: ${next}`);
-  };
+  // unlimitedResponse toggle removed intentionally.
 
   const RESPONSE_PRESETS = {
     curto: { label: 'Curto', maxOutputTokens: 512 },
@@ -70,7 +64,7 @@ export default function AIExplanationModal({ isOpen, onClose, project }) {
       const opts = { presetKey, signal: abortControllerRef.current.signal };
       const rp = RESPONSE_PRESETS[responsePresetKey] || RESPONSE_PRESETS.normal;
       opts.maxOutputTokens = rp.maxOutputTokens;
-      if (unlimitedResponse) opts.maxOutputTokens = Math.max(opts.maxOutputTokens, 8192);
+      // 'completo' preset already sets maxOutputTokens to 8192; no toggle necessary
       const result = await explainProjectWithGemini(project, apiKey, opts);
       setExplanation(result);
     } catch (err) {
@@ -222,8 +216,7 @@ export default function AIExplanationModal({ isOpen, onClose, project }) {
                 <option key={k} value={k}>{v.label}</option>
               ))}
             </select>
-            <label className="text-xs text-gray-400">Completa</label>
-            <input type="checkbox" checked={unlimitedResponse} onChange={handleUnlimitedToggle} />
+            {/* A opção "Completo" no select de Tamanho da resposta já é ilimitada */}
           </div>
           {/* moved response size and toggle to the same group as preset */}
           <div className="flex gap-3">
