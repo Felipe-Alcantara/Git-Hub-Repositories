@@ -2,8 +2,29 @@
  * Utilitários para integração com Google Gemini API
  */
 
-const GEMINI_API_KEY_STORAGE = 'gemini-api-key';
-const GEMINI_MODEL_PRESET_KEY = 'gemini-model-preset';
+// --- config / helpers exportados (coloque no topo do arquivo) ---
+export const GEMINI_API_KEY_STORAGE = 'gemini-api-key';
+
+// Funções simples e imutáveis: exportadas para evitar erros de import circular
+export function loadGeminiApiKey() {
+  try {
+    return localStorage.getItem(GEMINI_API_KEY_STORAGE) || '';
+  } catch (e) {
+    console.warn('[Gemini] loadGeminiApiKey erro:', e);
+    return '';
+  }
+}
+
+export function saveGeminiApiKey(key) {
+  try {
+    localStorage.setItem(GEMINI_API_KEY_STORAGE, key || '');
+    return true;
+  } catch (e) {
+    console.warn('[Gemini] saveGeminiApiKey erro:', e);
+    return false;
+  }
+}
+
 
 // Presets para balances entre custo e qualidade
 export const GEMINI_PRESETS = {
@@ -33,25 +54,76 @@ function logPresetUsage(presetKey, modelName, inputHash) {
 }
 import { getCachedExplanation, setCachedExplanation } from './storage';
 
-/**
- * Salvar API key do Gemini no localStorage
- * @param {string} apiKey - API key do Gemini
- */
-export function saveGeminiApiKey(apiKey) {
-  if (apiKey) {
-    localStorage.setItem(GEMINI_API_KEY_STORAGE, apiKey);
-  } else {
-    localStorage.removeItem(GEMINI_API_KEY_STORAGE);
+/* -------------------------
+   Util: limites por modelo
+   ------------------------- */
+const MODEL_TOKEN_LIMIT = {
+  'gemini-2.5-pro': 8192,
+  'gemini-2.0-flash': 4096,
+  'gemini-1.5-pro': 4096,
+  // fallback: 4096
+};
+
+/* -------------------------
+   Util: extração robusta do texto
+   ------------------------- */
+function extractTextFromGeminiResponse(data) {
+  if (!data) return null;
+
+  try {
+    // Tenta vários caminhos conhecidos / prováveis
+    const candidatesPaths = [
+      // Standard path for Gemini API
+      () => data.candidates?.[0]?.content?.parts?.[0]?.text,
+      // Alternative structures
+      () => data.candidates?.[0]?.content?.[0]?.text,
+      () => data.candidates?.[0]?.content?.[0]?.parts?.[0]?.text,
+      // Sometimes the API returns `candidates[0].content` as string
+      () => typeof data.candidates?.[0]?.content === 'string' ? data.candidates[0].content : null,
+      // Or `contents` top-level
+      () => data.contents?.[0]?.parts?.[0]?.text,
+      // Fallback: first string leaf found (cauteloso)
+      () => {
+        // busca recursiva simples por uma string
+        const stack = [data];
+        while (stack.length) {
+          const v = stack.shift();
+          if (!v) continue;
+          if (typeof v === 'string' && v.trim()) return v;
+          if (Array.isArray(v)) {
+            for (const it of v) stack.push(it);
+          } else if (typeof v === 'object') {
+            for (const k of Object.keys(v)) stack.push(v[k]);
+          }
+        }
+        return null;
+      }
+    ];
+
+    for (const fn of candidatesPaths) {
+      try {
+        const txt = fn();
+        if (txt && typeof txt === 'string' && txt.trim().length > 0) {
+          return txt;
+        }
+      } catch (e) {
+        // ignora e tenta próxima forma
+      }
+    }
+
+    // Log the response structure for debugging if no text found
+    console.warn('[Gemini] No text extracted from response. Response structure:', JSON.stringify(data, null, 2).substring(0, 1000));
+
+    return null;
+  } catch (e) {
+    console.warn('[Gemini] extractTextFromGeminiResponse error', e);
+    return null;
   }
 }
 
-/**
- * Carregar API key do Gemini do localStorage
- * @returns {string|null} - API key ou null
- */
-export function loadGeminiApiKey() {
-  return localStorage.getItem(GEMINI_API_KEY_STORAGE);
-}
+/* -------------------------
+   Storage & helpers de projeto (mantidos)
+   ------------------------- */
 
 // Auxiliar: percorre a estrutura de arquivos (salva em project.details.structure) e retorna prioridade de arquivos
 export function flattenStructure(structure, parentPath = '') {
@@ -105,16 +177,26 @@ export function collectFilesPreview(project, maxTotalChars = 3000, perFileChars 
   return result;
 }
 
-// Debug: show how many files were considered and char limits
+// Debug: show como foram coletados arquivos
 export function debugCollectFilesPreviewInfo(project, maxTotalChars = 3000, perFileChars = 600) {
   const files = flattenStructure(project?.details?.structure || []);
   console.log(`[Gemini] collectFilesPreview info: totalFiles=${files.length} maxTotalChars=${maxTotalChars} perFileChars=${perFileChars}`);
   return { totalFiles: files.length, maxTotalChars, perFileChars };
 }
 
+/* -------------------------
+   Funções principais
+   ------------------------- */
+
 /**
  * Obter o modelo Gemini disponível para uso
  * @param {string} apiKey - API key do Gemini
+ */
+export async function getAvailableGeminiModel(apiKey) {
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`,
+      {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
@@ -132,12 +214,12 @@ export function debugCollectFilesPreviewInfo(project, maxTotalChars = 3000, perF
     const geminiModels = data.models?.filter(model =>
       model.name?.includes('gemini') &&
       !model.name?.includes('deprecated') &&
-      !model.name?.includes('vision') && // Evitar modelos de visão por enquanto
-      !model.name?.includes('preview') && // Evitar modelos preview que podem ter rate limits
-      !model.name?.includes('exp') && // Evitar experimental
-      !model.name?.includes('thinking') && // Evitar thinking models
-      !model.name?.includes('robotics') && // Evitar robotics
-      !model.name?.includes('computer-use') // Evitar computer-use
+      !model.name?.includes('vision') &&
+      !model.name?.includes('preview') &&
+      !model.name?.includes('exp') &&
+      !model.name?.includes('thinking') &&
+      !model.name?.includes('robotics') &&
+      !model.name?.includes('computer-use')
     ) || [];
 
     console.log('[Gemini] Modelos filtrados:', geminiModels.map(m => m.name));
@@ -147,7 +229,6 @@ export function debugCollectFilesPreviewInfo(project, maxTotalChars = 3000, perF
       return 'gemini-1.5-pro';
     }
 
-    // Preferir modelos na ordem: 1.5-pro, 1.0-pro, 2.0-flash, flash-latest, pro-latest
     const preferredOrder = [
       'gemini-1.5-pro',
       'gemini-1.0-pro',
@@ -166,11 +247,9 @@ export function debugCollectFilesPreviewInfo(project, maxTotalChars = 3000, perF
       }
     }
 
-    // Usar o primeiro disponível
     const modelName = geminiModels[0].name.split('/').pop();
     console.log(`[Gemini] Usando primeiro modelo disponível: ${modelName}`);
     return modelName;
-
   } catch (error) {
     console.error('[Gemini] Erro ao buscar modelos:', error);
     return 'gemini-1.5-pro'; // Fallback
@@ -188,7 +267,6 @@ export async function explainProjectWithGemini(project, apiKey, options = {}) {
     throw new Error('API key do Google Gemini não configurada');
   }
 
-  // Preparar contexto do projeto
   const readme = project.details?.readme || 'README não disponível';
   const languages = project.languages?.join(', ') || 'Não especificado';
   const description = project.description || 'Sem descrição';
@@ -238,7 +316,6 @@ IMPORTANTE:
 - Foque em informações objetivas encontradas no projeto, mas explique de forma clara para leigos também`;
 
   try {
-    // Obter modelo disponível (ou use o preset model se configurado)
     const presetKey = options.presetKey || options.preset || null;
     const preset = presetKey ? GEMINI_PRESETS[presetKey] : null;
     const modelName = options.model || preset?.model || await getAvailableGeminiModel(apiKey);
@@ -247,23 +324,20 @@ IMPORTANTE:
     console.log(`[Gemini] presetKey=${presetKey} preset=${preset?.label || 'none'}`);
     console.log('[Gemini] Usando modelo:', modelName);
 
-    // Timeout & abort support. Caller can pass a Signal via options.signal
     const callerSignal = options.signal;
-    const timeoutMs = options.timeoutMs ?? 60000; // 60s default for longer explain calls
+    const timeoutMs = options.timeoutMs ?? 60000;
 
     let abortController = null;
     let internalTimeoutId = null;
 
-    // (no nested try here) - proceed
-      if (!callerSignal) {
-        abortController = new AbortController();
-        internalTimeoutId = setTimeout(() => {
-          console.log(`[Gemini] Explain request timed out after ${timeoutMs}ms`);
-          abortController.abort();
-        }, timeoutMs);
-      }
+    if (!callerSignal) {
+      abortController = new AbortController();
+      internalTimeoutId = setTimeout(() => {
+        console.log(`[Gemini] Explain request timed out after ${timeoutMs}ms`);
+        abortController.abort();
+      }, timeoutMs);
+    }
 
-      // Build a short hash for the prompt to enable cache key
     const inputSignature = `${project.id}:${modelName}:${project.name}:${readme.substring(0, 3000)}:${languages}`;
     let inputHash = '';
     try {
@@ -273,8 +347,6 @@ IMPORTANTE:
     }
 
     const cacheKey = `ai:explain:${project.id}:${modelName}:${inputHash}`;
-
-    // Log preset usage and cache probe
     logPresetUsage(presetKey, modelName, inputHash);
 
     const cached = getCachedExplanation(cacheKey);
@@ -283,9 +355,17 @@ IMPORTANTE:
       return cached;
     }
 
-    // Estimate token usage before the call (rough heuristic: 1 token ~4 chars)
     const inputTokensEstimate = Math.ceil(prompt.length / 4);
-    const outputTokensLimit = options.maxOutputTokens ?? preset?.maxOutputTokens ?? 1024;
+    let outputTokensLimit = options.maxOutputTokens ?? preset?.maxOutputTokens ?? 1024;
+
+    // Ajuste automático para não exceder limite do modelo
+    const modelLimit = MODEL_TOKEN_LIMIT[modelName] ?? 4096;
+    if (inputTokensEstimate + outputTokensLimit > modelLimit) {
+      const old = outputTokensLimit;
+      outputTokensLimit = Math.max(256, modelLimit - inputTokensEstimate);
+      console.log(`[Gemini] Ajustando maxOutputTokens de ${old} para ${outputTokensLimit} para caber no limite do modelo (${modelLimit}).`);
+    }
+
     console.log(`[Gemini] token estimate (before call): input=${inputTokensEstimate}, output_limit=${outputTokensLimit}, total_estimate=${inputTokensEstimate + outputTokensLimit}`);
 
     const response = await fetchWithRetry(
@@ -299,23 +379,20 @@ IMPORTANTE:
           contents: [
             {
               parts: [
-                {
-                  text: prompt
-                },
-                
+                { text: prompt }
               ]
             }
           ],
           generationConfig: {
             temperature: options.temperature ?? preset?.temperature ?? 0.3,
-            maxOutputTokens: options.maxOutputTokens ?? preset?.maxOutputTokens ?? 1024,
+            maxOutputTokens: outputTokensLimit,
             topP: options.topP ?? 0.8,
             topK: options.topK ?? 40,
           }
         }),
         signal: callerSignal || abortController?.signal
       },
-      3 // Máximo de 3 tentativas
+      3
     );
 
     console.log('[Gemini] Status da resposta:', response.status);
@@ -333,25 +410,35 @@ IMPORTANTE:
         throw new Error('❌ URL da API não encontrada. Verifique se a API key está correta.');
       }
       if (response.status === 429) {
-        throw new Error('⏱️ Limite de requisições atingido!\n\n📊 Sobre limites da API gratuita:\n• 60 requisições por minuto\n• 1.000 requisições por dia\n• Aguarde alguns minutos antes de tentar novamente\n\n💡 Dica: Use a API key apenas quando necessário para evitar limites.');
+        throw new Error('⏱️ Limite de requisições atingido!');
       }
       const errorText = await response.text();
       console.error('[Gemini] Erro não tratado:', response.status, errorText);
       throw new Error(`Erro ${response.status}: Falha ao gerar explicação`);
     }
 
-    const data = await response.json();
-    // Log preset usage for metrics
+    let data;
+    try {
+      data = await response.json();
+    } catch (e) {
+      // body vazio ou JSON inválido
+      const text = await response.text();
+      console.error('[Gemini] Resposta não foi JSON:', text.substring(0, 1000));
+      throw new Error('Resposta inválida da API (não JSON)');
+    }
+
     console.log(`[Gemini] explainProjectWithGemini called with preset=${presetKey || 'custom'} model=${modelName}`);
-    
-    // Extrair texto da resposta
-    const explanation = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    
+
+    // Extrair texto usando método robusto
+    const explanation = extractTextFromGeminiResponse(data);
+
     if (!explanation) {
+      console.error('[Gemini] Resposta vazia da API — dump keys:', Object.keys(data || {}));
+      // mostra um pequeno snippet para debugging (não loga tudo)
+      console.error('[Gemini] snippet do corpo:', JSON.stringify(Object.keys(data || {}).slice(0, 10)));
       throw new Error('Resposta vazia da API');
     }
 
-    // Save to cache to avoid repeated requests; TTL default in storage
     try {
       setCachedExplanation(cacheKey, explanation);
       console.log('[Gemini] Explicação gerada e gravada em cache:', cacheKey);
@@ -359,7 +446,6 @@ IMPORTANTE:
       console.warn('[Gemini] Falha ao salvar cache:', e);
     }
 
-    // Token usage log
     try {
       const usage = data?.usage || data?.usage_metadata || data?.usageMetadata;
       if (usage) {
@@ -384,23 +470,16 @@ IMPORTANTE:
 
 /**
  * Fazer uma pergunta sobre um projeto para o Gemini
- * @param {object} project - Dados do projeto
- * @param {string} question - Pergunta do usuário
- * @param {Array} conversationHistory - Histórico da conversa
- * @param {string} apiKey - API key do Gemini
- * @returns {Promise<string>} - Resposta da IA
  */
 export async function askGeminiQuestion(project, question, conversationHistory, apiKey, activeSection = null, options = {}) {
   if (!apiKey) {
     throw new Error('API key do Google Gemini não configurada');
   }
 
-  // Preparar contexto do projeto
   const readme = project.details?.readme || 'README não disponível';
   const languages = project.languages?.join(', ') || 'Não especificado';
   const description = project.description || 'Sem descrição';
 
-  // Contexto da aba ativa
   let sectionContext = '';
   if (activeSection) {
     const sectionLabels = {
@@ -421,11 +500,10 @@ export async function askGeminiQuestion(project, question, conversationHistory, 
     sectionContext += `\n**CONTEÚDO DA ABA ATIVA:** ${project.details?.[activeSection] || 'Conteúdo não disponível nesta aba'}`;
   }
 
-  // Construir histórico da conversa
   let conversationContext = '';
   if (conversationHistory && conversationHistory.length > 0) {
     conversationContext = '\n\n**HISTÓRICO DA CONVERSA:**\n';
-    conversationHistory.slice(-10).forEach(msg => { // Últimas 10 mensagens para não exceder limite
+    conversationHistory.slice(-10).forEach(msg => {
       const role = msg.type === 'user' ? 'Usuário' : 'IA';
       conversationContext += `${role}: ${msg.content}\n`;
     });
@@ -462,16 +540,23 @@ ${question}
 Responda à pergunta acima:`;
 
   try {
-    // Obter modelo disponível
     const presetKey = options.presetKey || options.preset || null;
     const preset = presetKey ? GEMINI_PRESETS[presetKey] : null;
     const modelName = options.model || preset?.model || await getAvailableGeminiModel(apiKey);
 
     console.log('[Gemini] Fazendo pergunta sobre projeto:', project.name);
     console.log('[Gemini] Usando modelo:', modelName);
-    // Estimate token usage for the question prompt
+
     const promptTokensEstimate = Math.ceil(prompt.length / 4);
-    const outputTokensLimit_ask = options.maxOutputTokens ?? preset?.maxOutputTokens ?? 768;
+    let outputTokensLimit_ask = options.maxOutputTokens ?? preset?.maxOutputTokens ?? 768;
+
+    const modelLimit = MODEL_TOKEN_LIMIT[modelName] ?? 4096;
+    if (promptTokensEstimate + outputTokensLimit_ask > modelLimit) {
+      const old = outputTokensLimit_ask;
+      outputTokensLimit_ask = Math.max(256, modelLimit - promptTokensEstimate);
+      console.log(`[Gemini] Ajustando maxOutputTokens (ask) de ${old} para ${outputTokensLimit_ask} para caber no limite do modelo (${modelLimit}).`);
+    }
+
     console.log(`[Gemini] token estimate (ask): input=${promptTokensEstimate}, output_limit=${outputTokensLimit_ask}, total_estimate=${promptTokensEstimate + outputTokensLimit_ask}`);
 
     const response = await fetchWithRetry(
@@ -485,21 +570,19 @@ Responda à pergunta acima:`;
           contents: [
             {
               parts: [
-                {
-                  text: prompt
-                }
+                { text: prompt }
               ]
             }
           ],
           generationConfig: {
             temperature: options.temperature ?? preset?.temperature ?? 0.4,
-            maxOutputTokens: options.maxOutputTokens ?? preset?.maxOutputTokens ?? 768,
+            maxOutputTokens: outputTokensLimit_ask,
             topP: options.topP ?? 0.8,
             topK: options.topK ?? 40,
           }
         })
       },
-      3 // Máximo de 3 tentativas
+      3
     );
 
     console.log('[Gemini] Status da resposta da pergunta:', response.status);
@@ -517,23 +600,29 @@ Responda à pergunta acima:`;
         throw new Error('❌ URL da API não encontrada. Verifique se a API key está correta.');
       }
       if (response.status === 429) {
-        throw new Error('⏱️ Limite de requisições atingido!\n\n📊 Sobre limites da API gratuita:\n• 60 requisições por minuto\n• 1.000 requisições por dia\n• Aguarde alguns minutos antes de tentar novamente\n\n💡 Dica: Use a API key apenas quando necessário para evitar limites.');
+        throw new Error('⏱️ Limite de requisições atingido!');
       }
       const errorText = await response.text();
       console.error('[Gemini] Erro não tratado:', response.status, errorText);
       throw new Error(`Erro ${response.status}: Falha ao enviar pergunta`);
     }
 
-    const data = await response.json();
+    let data;
+    try {
+      data = await response.json();
+    } catch (e) {
+      const text = await response.text();
+      console.error('[Gemini] Resposta não foi JSON (ask):', text.substring(0, 1000));
+      throw new Error('Resposta inválida da API (não JSON)');
+    }
 
-    // Extrair texto da resposta
-    const answer = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    const answer = extractTextFromGeminiResponse(data);
 
     if (!answer) {
+      console.error('[Gemini] Resposta vazia da API (ask) — dump keys:', Object.keys(data || {}));
       throw new Error('Resposta vazia da API');
     }
 
-    // Token usage log for Q&A
     try {
       const usage = data?.usage || data?.usage_metadata || data?.usageMetadata;
       if (usage) {
@@ -550,36 +639,15 @@ Responda à pergunta acima:`;
   }
 }
 
-/**
- * Função auxiliar para fazer requisições com retry automático
-  
-      // Build a short hash for the prompt to enable cache key
-      const inputSignature = `${project.id}:${modelName}:${project.name}:${readme.substring(0, 3000)}:${languages}`;
-      let inputHash = '';
-      try {
-        inputHash = btoa(unescape(encodeURIComponent(inputSignature))).slice(0, 64);
-      } catch (e) {
-        inputHash = `${project.id}_${modelName}`;
-      }
+/* -------------------------
+   fetchWithRetry (mantive igual, com logs)
+   ------------------------- */
 
-      const cacheKey = `ai:explain:${project.id}:${modelName}:${inputHash}`;
-      const cached = getCachedExplanation(cacheKey);
-      if (cached) {
-        console.log('[Gemini] Usando explicação em cache para', project.name);
-        return cached;
-      }
- * @param {string} url - URL da requisição
- * @param {object} options - Opções da requisição
- * @param {number} maxRetries - Número máximo de tentativas
- * @returns {Promise<Response>} - Resposta da requisição
-*/
- 
 async function fetchWithRetry(url, options, maxRetries = 3) {
   let lastError;
 
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
-      // If caller already aborted, stop immediately
       if (options?.signal?.aborted) {
         const e = new Error('Aborted');
         e.name = 'AbortError';
@@ -588,25 +656,22 @@ async function fetchWithRetry(url, options, maxRetries = 3) {
       console.log(`[Gemini] Tentativa ${attempt}/${maxRetries} para: ${url.split('?')[0]}`);
       const response = await fetch(url, options);
 
-      // Se não é erro 429, retornar imediatamente
       if (response.status !== 429) {
         return response;
       }
 
-      // Se é erro 429 e não é a última tentativa, aguardar e tentar novamente
       if (attempt < maxRetries) {
         if (options?.signal?.aborted) {
           const e = new Error('Aborted');
           e.name = 'AbortError';
           throw e;
         }
-        const delayMs = Math.pow(2, attempt) * 1000; // Exponential backoff: 2s, 4s, 8s
+        const delayMs = Math.pow(2, attempt) * 1000;
         console.log(`[Gemini] Rate limit atingido, aguardando ${delayMs}ms antes da próxima tentativa...`);
         await new Promise(resolve => setTimeout(resolve, delayMs));
         continue;
       }
 
-      // Última tentativa falhou com 429
       return response;
 
     } catch (error) {
@@ -626,14 +691,10 @@ async function fetchWithRetry(url, options, maxRetries = 3) {
 
 /**
  * Verificar se a API key é válida
- * @param {string} apiKey - API key do Gemini
- * @returns {Promise<boolean>} - true se válida
  */
 export async function verifyGeminiApiKey(apiKey) {
   try {
     console.log('[Gemini] Verificando API key...');
-
-    // Tentar listar os modelos disponíveis para verificar se a API key é válida
     console.log('[Gemini] Testando listagem de modelos...');
     const listResponse = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`,
@@ -655,7 +716,6 @@ export async function verifyGeminiApiKey(apiKey) {
     const modelsData = await listResponse.json();
     console.log('[Gemini] Modelos disponíveis:', modelsData.models?.map(m => m.name) || []);
 
-    // Verificar se temos algum modelo Gemini disponível
     const geminiModels = modelsData.models?.filter(model =>
       model.name?.includes('gemini') && !model.name?.includes('deprecated')
     ) || [];
@@ -665,20 +725,11 @@ export async function verifyGeminiApiKey(apiKey) {
       return false;
     }
 
-    // Se conseguimos listar os modelos com sucesso, a API key é válida
-    // Isso evita rate limiting ao fazer uma segunda requisição de teste
     console.log('[Gemini] API key válida - conseguiu listar modelos');
     return true;
 
   } catch (error) {
     console.error('[Gemini] Erro na verificação:', error);
-    console.error('[Gemini] Detalhes do erro:', {
-      message: error.message,
-      stack: error.stack,
-      name: error.name
-    });
     return false;
   }
 }
-
-

@@ -217,7 +217,7 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
       const aiMessage = {
         id: Date.now() + 1,
         type: 'ai',
-        content: result,
+        content: result && result.trim() ? result : '❌ A resposta da IA está vazia. Verifique o console para mais detalhes.',
         timestamp: new Date().toISOString()
       };
       setMessages(prev => [...prev, aiMessage]);
