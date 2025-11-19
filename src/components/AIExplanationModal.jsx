@@ -222,13 +222,10 @@ export default function AIExplanationModal({ isOpen, onClose, project }) {
                 <option key={k} value={k}>{v.label}</option>
               ))}
             </select>
-            <label className="text-xs text-gray-400">Resposta completa</label>
+            <label className="text-xs text-gray-400">Completa</label>
             <input type="checkbox" checked={unlimitedResponse} onChange={handleUnlimitedToggle} />
           </div>
-          <div className="flex items-center gap-3">
-            <label className="text-xs text-gray-400">Resposta completa:</label>
-            <input type="checkbox" checked={unlimitedResponse} onChange={handleUnlimitedToggle} />
-          </div>
+          {/* moved response size and toggle to the same group as preset */}
           <div className="flex gap-3">
             {loading && (
               <button

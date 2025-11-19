@@ -264,17 +264,25 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
           <h3 className="text-sm font-semibold text-white">Chat com IA</h3>
         </div>
           <div className="flex items-center gap-3">
-          <label className="text-xs text-gray-400">Preset:</label>
-          <select
-            value={presetKey}
-            onChange={handlePresetChange}
-            className="bg-dark-bg text-sm text-white px-3 py-1 rounded border border-dark-border"
-          >
-            {Object.entries(GEMINI_PRESETS).map(([k, v]) => (
-              <option key={k} value={k}>{v.label}</option>
-            ))}
-          </select>
-        </div>
+            <label className="text-xs text-gray-400">Preset:</label>
+            <select
+              value={presetKey}
+              onChange={handlePresetChange}
+              className="bg-dark-bg text-sm text-white px-3 py-1 rounded border border-dark-border"
+            >
+              {Object.entries(GEMINI_PRESETS).map(([k, v]) => (
+                <option key={k} value={k}>{v.label}</option>
+              ))}
+            </select>
+            <label className="text-xs text-gray-400">Tamanho da resposta:</label>
+            <select value={responsePresetKey} onChange={handleResponsePresetChange} className="bg-dark-bg text-sm text-white px-3 py-1 rounded border border-dark-border">
+              {Object.entries(RESPONSE_PRESETS).map(([k, v]) => (
+                <option key={k} value={k}>{v.label}</option>
+              ))}
+            </select>
+            <label className="text-xs text-gray-400">Completa</label>
+            <input type="checkbox" checked={unlimitedResponse} onChange={handleUnlimitedToggle} />
+          </div>
         <div className="flex items-center gap-2">
           {messages.length === 0 && (
             <>
@@ -334,16 +342,7 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
               {activeSection === 'sketches' && 'Desenhos/Sketches'}
             </span></span>
           </div>
-          <div className="flex items-center gap-3">
-            <label className="text-xs text-gray-400">Tamanho da resposta:</label>
-            <select value={responsePresetKey} onChange={handleResponsePresetChange} className="bg-dark-bg text-sm text-white px-3 py-1 rounded border border-dark-border">
-              {Object.entries(RESPONSE_PRESETS).map(([k, v]) => (
-                <option key={k} value={k}>{v.label}</option>
-              ))}
-            </select>
-            <label className="text-xs text-gray-400">Resposta completa</label>
-            <input type="checkbox" checked={unlimitedResponse} onChange={handleUnlimitedToggle} />
-          </div>
+          {/* moved response size options next to preset in header */}
         </div>
       )}
 
