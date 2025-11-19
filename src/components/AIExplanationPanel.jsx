@@ -24,6 +24,9 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
       return JSON.parse(localStorage.getItem('ai_unlimited_response')) || false;
     } catch (e) { return false; }
   });
+  const [responsePresetKey, setResponsePresetKey] = useState(() => {
+    try { return localStorage.getItem('ai_response_preset') || 'normal'; } catch(e) { return 'normal'; }
+  });
   const messagesEndRef = useRef(null);
   const abortControllerRef = useRef(null);
   const abortTimeoutRef = useRef(null);
@@ -67,6 +70,20 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
     setUnlimitedResponse(next);
     localStorage.setItem('ai_unlimited_response', JSON.stringify(next));
     console.log(`[AIExplanationPanel] unlimitedResponse set: ${next}`);
+  };
+
+  const RESPONSE_PRESETS = {
+    curto: { label: 'Curto', maxOutputTokens: 512 },
+    normal: { label: 'Normal', maxOutputTokens: 1024 },
+    longo: { label: 'Longo', maxOutputTokens: 2048 },
+    completo: { label: 'Completo', maxOutputTokens: 8192 }
+  };
+
+  const handleResponsePresetChange = (e) => {
+    const val = e.target.value;
+    setResponsePresetKey(val);
+    try { localStorage.setItem('ai_response_preset', val); } catch(e){}
+    console.log('[AIExplanationPanel] User changed response preset to:', val);
   };
 
   const generateInitialExplanation = async () => {
@@ -200,7 +217,11 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
       const conversationHistory = [...messages, userMessage];
       console.log('[AIExplanationPanel] passing conversationHistory length=', conversationHistory.length);
       const opts = { presetKey, signal: abortControllerRef.current.signal };
-      if (unlimitedResponse) opts.maxOutputTokens = 8192; // large limit to avoid truncation
+      // choose output tokens first from response preset
+      const rp = RESPONSE_PRESETS[responsePresetKey] || RESPONSE_PRESETS.normal;
+      opts.maxOutputTokens = rp.maxOutputTokens;
+      // if user wants absolute unlimited response, override
+      if (unlimitedResponse) opts.maxOutputTokens = Math.max(opts.maxOutputTokens, 8192);
       const result = await askGeminiQuestion(project, userMessage.content, conversationHistory, apiKey, activeSection, opts);
       const aiMessage = {
         id: Date.now() + 1,
@@ -314,7 +335,13 @@ export default function AIExplanationPanel({ visible, onClose, project, activeSe
             </span></span>
           </div>
           <div className="flex items-center gap-3">
-            <label className="text-xs text-gray-400">Resposta completa:</label>
+            <label className="text-xs text-gray-400">Tamanho da resposta:</label>
+            <select value={responsePresetKey} onChange={handleResponsePresetChange} className="bg-dark-bg text-sm text-white px-3 py-1 rounded border border-dark-border">
+              {Object.entries(RESPONSE_PRESETS).map(([k, v]) => (
+                <option key={k} value={k}>{v.label}</option>
+              ))}
+            </select>
+            <label className="text-xs text-gray-400">Resposta completa</label>
             <input type="checkbox" checked={unlimitedResponse} onChange={handleUnlimitedToggle} />
           </div>
         </div>

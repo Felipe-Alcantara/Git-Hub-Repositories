@@ -32,6 +32,8 @@ Se você enviou uma mensagem e recarregou a página e agora não consegue mais e
    - Tente limpar o cache das mensagens: abra o console e execute: `localStorage.removeItem('aiChat_<PROJECT_ID>')`, substituindo `<PROJECT_ID>` pelo id do projeto. Em seguida recarregue.
     - Para abortar uma requisição em andamento, clique no botão "Cancelar" enquanto o spinner estiver ativo.
     - Para obter a resposta completa (evitar truncamento), ative a opção "Resposta completa" no painel (ou no modal) — ela ajusta o limite de tokens para um valor muito alto.
+    - Adicionamos um preset de tamanho de resposta (ao lado do preset principal) com valores: Curto / Normal / Longo / Completo — que ajustam `maxOutputTokens` da chamada para a IA.
+       - A opção "Resposta completa" é um override para pedir o máximo possível (8192 tokens), mas você pode escolher "Completo" no preset de resposta para um efeito parecido sem marcar o checkbox.
    - Vá para Configurações → Resetar chaves e tente setar novamente a API Key.
    - Se possível, verifique se há bloqueadores (adblock, extensões) que alteram requests.
 

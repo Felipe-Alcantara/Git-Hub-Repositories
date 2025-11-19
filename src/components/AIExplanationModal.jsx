@@ -15,6 +15,9 @@ export default function AIExplanationModal({ isOpen, onClose, project }) {
   const [unlimitedResponse, setUnlimitedResponse] = useState(() => {
     try { return JSON.parse(localStorage.getItem('ai_unlimited_response')) || false; } catch(e) { return false; }
   });
+  const [responsePresetKey, setResponsePresetKey] = useState(() => {
+    try { return localStorage.getItem('ai_response_preset') || 'normal'; } catch(e) { return 'normal'; }
+  });
 
   const handlePresetChange = (event) => {
     const val = event.target.value;
@@ -28,6 +31,20 @@ export default function AIExplanationModal({ isOpen, onClose, project }) {
     setUnlimitedResponse(next);
     localStorage.setItem('ai_unlimited_response', JSON.stringify(next));
     console.log(`[AIExplanationModal] unlimitedResponse set: ${next}`);
+  };
+
+  const RESPONSE_PRESETS = {
+    curto: { label: 'Curto', maxOutputTokens: 512 },
+    normal: { label: 'Normal', maxOutputTokens: 1024 },
+    longo: { label: 'Longo', maxOutputTokens: 2048 },
+    completo: { label: 'Completo', maxOutputTokens: 8192 }
+  };
+
+  const handleResponsePresetChange = (e) => {
+    const val = e.target.value;
+    setResponsePresetKey(val);
+    try { localStorage.setItem('ai_response_preset', val); } catch(e){}
+    console.log('[AIExplanationModal] User changed response preset to:', val);
   };
 
   const handleExplain = async () => {
@@ -51,7 +68,9 @@ export default function AIExplanationModal({ isOpen, onClose, project }) {
 
     try {
       const opts = { presetKey, signal: abortControllerRef.current.signal };
-      if (unlimitedResponse) opts.maxOutputTokens = 8192; // Very large to avoid truncation
+      const rp = RESPONSE_PRESETS[responsePresetKey] || RESPONSE_PRESETS.normal;
+      opts.maxOutputTokens = rp.maxOutputTokens;
+      if (unlimitedResponse) opts.maxOutputTokens = Math.max(opts.maxOutputTokens, 8192);
       const result = await explainProjectWithGemini(project, apiKey, opts);
       setExplanation(result);
     } catch (err) {
@@ -195,6 +214,16 @@ export default function AIExplanationModal({ isOpen, onClose, project }) {
                 <option key={k} value={k}>{v.label}</option>
               ))}
             </select>
+          </div>
+          <div className="flex items-center gap-3">
+            <label className="text-xs text-gray-400">Tamanho da resposta:</label>
+            <select value={responsePresetKey} onChange={handleResponsePresetChange} className="bg-dark-bg text-sm text-white px-3 py-1 rounded border border-dark-border">
+              {Object.entries(RESPONSE_PRESETS).map(([k, v]) => (
+                <option key={k} value={k}>{v.label}</option>
+              ))}
+            </select>
+            <label className="text-xs text-gray-400">Resposta completa</label>
+            <input type="checkbox" checked={unlimitedResponse} onChange={handleUnlimitedToggle} />
           </div>
           <div className="flex items-center gap-3">
             <label className="text-xs text-gray-400">Resposta completa:</label>
